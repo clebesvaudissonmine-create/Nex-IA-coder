@@ -1,5 +1,7 @@
 # NEX CODE AI
 
+[⬇️ Baixar APK corrigido](https://github.com/clebesvaudissonmine-create/Nex-IA-coder/actions/runs/48639874588) — na página, baixe o artefato `nex-code-ai-apk`.
+
 [⬇️ Baixar APK para Android](https://github.com/clebesvaudissonmine-create/Nex-IA-coder/releases/latest/download/app-debug.apk)
 
 Editor com IA: `web/` (React + TypeScript + Monaco) e `server/` (Node + Express + TS).
