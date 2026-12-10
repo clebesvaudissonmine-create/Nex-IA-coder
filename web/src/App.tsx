@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import JSZip from 'jszip';
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { Preferences } from '@capacitor/preferences';
 import Editor, { BeforeMount, OnMount } from '@monaco-editor/react';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -11,12 +12,37 @@ import {
   ChevronLeft, ChevronRight, Sparkles, Command, KeyboardOff, ArrowRightToLine, Crosshair, FoldVertical,
   SlidersHorizontal, HardDrive, CircleSlash, FileText, FolderOpen, X, Upload, Download,
 } from 'lucide-react';
-import { PROVIDERS, Cfg, Msg, chat as aiChat, loadCfg, saveCfg } from './ai';
+import { PROVIDERS, Cfg, Msg, chat as aiChat, loadCfg, saveCfg, parseFiles, stripFiles, lastCodeBlock } from './ai';
 import { sample, lang } from './files';
 
 type View = 'projects' | 'files' | 'search' | 'git' | 'account' | 'settings' | 'lab' | 'history';
 type Proj = { id: string; name: string; files: Record<string, string>; folders: string[]; updated: number };
 type Node = { path: string; name: string; dir: boolean; depth: number };
+// Mensagem do chat: blocos ```código``` viram caixa com Copiar e Inserir no editor.
+function Bubble({ m, onInsert }: { m: Msg; onInsert: (code: string) => void }) {
+  const parts = m.content.split(/(```[^\n]*\n[\s\S]*?\n?```)/g);
+  const btn: CSSProperties = { background: 'transparent', color: '#c9ccd6', border: '1px solid #2b2e38', borderRadius: 6, padding: '2px 8px', fontSize: 12, cursor: 'pointer' };
+  return (
+    <div className={`m ${m.role}`} style={{ whiteSpace: 'pre-wrap' }}>
+      {parts.map((p, i) => {
+        const f = /^```([^\n]*)\n([\s\S]*?)\n?```$/.exec(p);
+        if (!f) return <span key={i}>{p}</span>;
+        const body = f[2];
+        return (
+          <div key={i} style={{ margin: '8px 0', border: '1px solid #2b2e38', borderRadius: 8, overflow: 'hidden' }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 8px', background: '#14161c', fontSize: 12, color: '#8b90a0' }}>
+              <span>{f[1].trim() || 'código'}</span><span style={{ flex: 1 }} />
+              <button style={btn} onClick={() => navigator.clipboard?.writeText(body)}>Copiar</button>
+              <button style={btn} onClick={() => onInsert(body)}>Inserir no editor</button>
+            </div>
+            <pre style={{ margin: 0, padding: 8, overflowX: 'auto', fontSize: 12, whiteSpace: 'pre' }}><code>{body}</code></pre>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 type Dlg = { kind: 'file' | 'folder' | 'project' | 'delete'; path?: string } | null;
 
 const RAIL: { id: View; label: string; icon: LucideIcon }[] = [
@@ -81,6 +107,7 @@ export default function App() {
   const [key, setKey] = useState('');
   const [msgs, setMsgs] = useState<Msg[]>([]); const [q, setQ] = useState('');
   const [auto, setAuto] = useState(false); const [busy, setBusy] = useState(false);
+  const [pend, setPend] = useState<Record<string, string> | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const ed = useRef<any>(null);
   const zipRef = useRef<HTMLInputElement>(null);
@@ -94,11 +121,54 @@ export default function App() {
   const upd = (fn: (p: Proj) => Proj) => setProjs(ps => ps.map(p => (p.id === pid ? { ...fn(p), updated: Date.now() } : p)));
 
   useEffect(() => { loadCfg().then(setCfg); }, []);
+
+  // Persistência: projetos, abas, chat e posição sobrevivem a sair/fechar o app.
+  const STATE_KEY = 'nex.state';
+  const loaded = useRef(false);
+  useEffect(() => {
+    Preferences.get({ key: STATE_KEY }).then(({ value }) => {
+      try {
+        if (value) {
+          const s = JSON.parse(value);
+          if (Array.isArray(s.projs) && s.projs.length) setProjs(s.projs);
+          if (s.pid) setPid(s.pid);
+          if (Array.isArray(s.tabs)) setTabs(s.tabs);
+          if (typeof s.cur === 'string') setCur(s.cur);
+          if (Array.isArray(s.msgs)) setMsgs(s.msgs);
+        }
+      } catch { /* estado corrompido: começa limpo */ }
+      loaded.current = true;
+    }).catch(() => { loaded.current = true; });
+  }, []);
+  useEffect(() => {
+    if (!loaded.current) return;
+    const t = setTimeout(() => {
+      Preferences.set({ key: STATE_KEY, value: JSON.stringify({ projs, pid, tabs, cur, msgs }) }).catch(() => {});
+    }, 300);
+    return () => clearTimeout(t);
+  }, [projs, pid, tabs, cur, msgs]);
+  // Ao ir para segundo plano, grava na hora (o Android pode matar o app depois).
+  useEffect(() => {
+    const flush = () => Preferences.set({ key: STATE_KEY, value: JSON.stringify({ projs, pid, tabs, cur, msgs }) }).catch(() => {});
+    const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', flush);
+    return () => { document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', flush); };
+  }, [projs, pid, tabs, cur, msgs]);
   const P = PROVIDERS.find(x => x.id === cfg.prov)!;
   const hasKey = !!cfg.keys[cfg.prov];
   const model = cfg.models[cfg.prov] ?? P.model;
   const change = (c: Cfg) => { setCfg(c); saveCfg(c); };
 
+  // Grava arquivos vindos do agente (cria se não existir) e abre as abas.
+  function applyFiles(list: Record<string, string>) {
+    const names = Object.keys(list);
+    if (!names.length) return;
+    upd(p => ({ ...p, files: { ...p.files, ...list } }));
+    setTabs(t => [...t, ...names.filter(n => !t.includes(n))]);
+    setCur(names[names.length - 1]); setView('files');
+    log(`Agente ${names.some(n => !(n in files)) ? 'criou/alterou' : 'alterou'}: ${names.join(', ')}`);
+  }
   const open = (f: string) => { if (!tabs.includes(f)) setTabs([...tabs, f]); setCur(f); setView('files'); };
   const close = (f: string) => { const t = tabs.filter(x => x !== f); setTabs(t); if (cur === f) setCur(t.at(-1) ?? ''); };
   const openProject = (id: string) => { const p = projs.find(x => x.id === id)!; const first = Object.keys(p.files).sort()[0] ?? ''; setPid(id); setTabs(first ? [first] : []); setCur(first); setView('files'); setSide(true); };
@@ -178,8 +248,32 @@ export default function App() {
   }
   async function send() {
     if (!q.trim() || busy) return;
-    const next: Msg[] = [...msgs, { role: 'user', content: q }]; setMsgs(next); setQ(''); setBusy(true);
-    try { const reply = await aiChat(cfg.prov, cfg.keys[cfg.prov] ?? '', model, next, `Você é o agente do NEX CODE AI.${cur ? `\nArquivo aberto:\n${cur}\n${files[cur] ?? ''}` : ''}`); setMsgs([...next, { role: 'assistant', content: reply }]); }
+    const next: Msg[] = [...msgs, { role: 'user', content: q }]; setMsgs(next); setQ(''); setBusy(true); setPend(null);
+    const sys = [
+      'Você é o agente do NEX CODE AI. Você pode criar e alterar arquivos do projeto.',
+      'Quando for criar ou alterar um arquivo, responda com o conteúdo COMPLETO dele neste formato, sem cercas de código:',
+      '<<<ARQUIVO caminho/do/arquivo.ext>>>',
+      '...conteúdo completo...',
+      '<<<FIM>>>',
+      'Fora desses blocos escreva só uma explicação curta.',
+      `Arquivos do projeto:\n${Object.keys(files).join('\n') || '(vazio)'}`,
+      cur ? `Arquivo aberto:\n${cur}\n${files[cur] ?? ''}` : '',
+    ].filter(Boolean).join('\n');
+    try {
+      const r = await aiChat(cfg.prov, cfg.keys[cfg.prov] ?? '', model, next, sys);
+      const switched = r.model !== model.trim();
+      if (switched) { change({ ...cfg, models: { ...cfg.models, [cfg.prov]: r.model } }); log(`Modelo trocado automaticamente para ${r.model}`); }
+      let found = parseFiles(r.text);
+      let shown = stripFiles(r.text);
+      // Sem marcação: se veio um bloco de código comum, ele vai para o arquivo aberto.
+      if (!Object.keys(found).length && cur) {
+        const b = lastCodeBlock(r.text);
+        if (b) { found = { [cur]: b.body }; shown = r.text.replace(b.raw, `📄 ${cur}`); }
+      }
+      const head = switched ? `ℹ O modelo "${model.trim()}" não está liberado para sua chave (404). Usei "${r.model}" e deixei selecionado.\n\n` : '';
+      setMsgs([...next, { role: 'assistant', content: head + shown }]);
+      if (Object.keys(found).length) { if (auto) applyFiles(found); else setPend(found); }
+    }
     catch (e: any) { setMsgs([...next, { role: 'assistant', content: `⚠ ${e.message}` }]); } finally { setBusy(false); }
   }
 
@@ -360,7 +454,8 @@ export default function App() {
                 <button className="btn primary" onClick={connect} disabled={!key.trim()}>Conectar</button>
               </>}
           </div>
-          <div className="msgs">{msgs.map((m, i) => <div key={i} className={`m ${m.role}`}>{m.content}</div>)}{busy && <div className="m assistant">…</div>}</div>
+          <div className="msgs">{msgs.map((m, i) => <Bubble key={i} m={m} onInsert={code => { if (!cur) { log('Abra um arquivo antes de inserir o código'); return; } applyFiles({ [cur]: code }); }} />)}{busy && <div className="m assistant">…</div>}</div>
+          {pend && <div className="msgs"><button className="btn primary" onClick={() => { applyFiles(pend); setPend(null); }}>Aplicar {Object.keys(pend).join(', ')} no projeto</button> <button className="btn" onClick={() => setPend(null)}>Descartar</button></div>}
           <div className="composer">
             <textarea value={q} onChange={e => setQ(e.target.value)} placeholder="Peça algo ao agente…" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
             <label><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} /> Autopilot</label>

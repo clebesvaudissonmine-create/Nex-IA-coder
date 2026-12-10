@@ -4,16 +4,20 @@ export type Req = { apiKey: string; baseUrl?: string; model: string; system?: st
 type Adapter = { name: string; defaultBase: string; chat: (r: Req) => Promise<string> };
 async function post(url: string, headers: Record<string, string>, body: unknown) {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
-  const j: any = await res.json();
-  if (!res.ok) throw new Error(j?.error?.message ?? `HTTP ${res.status}`);
+  const txt = await res.text();
+  let j: any = {};
+  try { j = JSON.parse(txt); } catch { /* corpo não-JSON (ex.: 404 em texto puro da NVIDIA) */ }
+  if (!res.ok) throw new Error(j?.error?.message ?? j?.detail ?? j?.message ?? `HTTP ${res.status} ${txt.slice(0, 160)}`);
   return j;
 }
 const openaiLike = (name: string, defaultBase: string): Adapter => ({
   name, defaultBase,
   chat: async r => {
     const msgs = r.system ? [{ role: 'system', content: r.system }, ...r.messages] : r.messages;
-    const j = await post(`${r.baseUrl ?? defaultBase}/chat/completions`, { authorization: `Bearer ${r.apiKey}` }, { model: r.model, messages: msgs });
-    return j.choices?.[0]?.message?.content ?? '';
+    const base = (r.baseUrl || defaultBase).trim().replace(/\/+$/, '');
+    const j = await post(`${base}/chat/completions`, { authorization: `Bearer ${r.apiKey.trim()}` }, { model: r.model.trim(), messages: msgs, stream: false });
+    const m = j.choices?.[0]?.message;
+    return m?.content || m?.reasoning_content || m?.reasoning || '';
   },
 });
 export const providers: Record<string, Adapter> = {
