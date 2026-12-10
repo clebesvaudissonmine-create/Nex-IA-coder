@@ -40,6 +40,7 @@ jobs:
           ./gradlew assembleDebug --no-daemon
 
       - name: Renomear APK (nexcodeia-<versão>.apk)
+        working-directory: .
         run: |
           VER=$(grep -oP 'versionName "\K[^"]+' web/android/app/build.gradle)
           cp web/android/app/build/outputs/apk/debug/app-debug.apk "nexcodeia-${VER}.apk"
