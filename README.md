@@ -1,6 +1,6 @@
 # NEX CODE AI
 
-[⬇️ Baixar APK v1.0](https://github.com/clebesvaudissonmine-create/Nex-IA-coder/actions/runs/48649687402) — abra a execução, baixe o artefato `nexcodeia-apk` e extraia `nexcodeia-1.0.apk`.
+[⬇️ Baixar APK v1.0](https://github.com/clebesvaudissonmine-create/Nex-IA-coder/actions/runs/48650404111) — abra a execução, baixe o artefato `nexcodeia-apk` e extraia `nexcodeia-1.0.apk`.
 
 Editor com IA: `web/` (React + TypeScript + Monaco) e `server/` (Node + Express + TS).
 
