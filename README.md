@@ -1,6 +1,6 @@
 # NEX CODE AI
 
-[⬇️ Baixar APK v1.0](https://github.com/clebesvaudissonmine-create/Nex-IA-coder/actions/runs/48650404111) — abra a execução, baixe o artefato `nexcodeia-apk` e extraia `nexcodeia-1.0.apk`.
+[⬇️ Baixar APK v1.0](https://github.com/clebesvaudissonmine-create/Nex-IA-coder/releases/download/v1.0.0/nexcodeia-1.0.apk)
 
 Editor com IA: `web/` (React + TypeScript + Monaco) e `server/` (Node + Express + TS).
 
@@ -13,5 +13,5 @@ As API Keys ficam só no servidor, criptografadas (AES-256-GCM) em `server/data/
 
 ## APK (Android)
 O app roda sozinho no celular: a chave da API (Anthropic, OpenAI ou Nemotron) é colada no painel ✦ e fica só no aparelho.
-O APK é gerado pelo GitHub Actions. Use o botão acima para baixar o artefato desta versão.
+O APK é publicado em **Releases**. Use o botão acima para baixar e instalar diretamente.
 Instalar: abra o `.apk` no celular e permita "instalar apps desconhecidos".
