@@ -1,0 +1,10 @@
+{
+  "appId": "com.nex.codeai",
+  "appName": "NEX CODE AI",
+  "webDir": "dist",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}
